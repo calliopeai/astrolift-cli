@@ -206,6 +206,18 @@ box session starts. Use `--box-workspace=false` to turn setup off. Omitting the
 flag preserves the existing setting and compatibility with older servers. Box
 readiness waits for setup; a slow workspace can exceed the attach timeout.
 
+### Declaring the credentials a spec's runs are issued
+
+Use `astro agent env-spec upsert <slug> --agent-type claude --credential
+GITHUB_TOKEN=scm_installation_token:scm:acme/api:read` to have the platform's
+credential broker issue each run a short-lived credential under that variable.
+The form is `ENV_VAR=kind:scope`; repeat the flag for more than one. The flags
+given replace the spec's whole list, `--no-credentials` clears it, and omitting
+both leaves it as it was. Setting or changing the list needs `secret.approve`
+in the organization (sign in with `--scope admin`). The server refuses a kind
+it cannot issue, and an install with approval gates holds a write-level
+request until someone other than the requester approves it.
+
 ### Deploying a platform-built app
 
 A platform-built app can deploy without an image tag. The platform resolves its
