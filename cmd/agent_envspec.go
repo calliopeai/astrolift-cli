@@ -71,7 +71,49 @@ var (
 	envSpecBoxWorkspace bool
 	envSpecEnv          []string
 	envSpecSecret       []string
+	envSpecCredential   []string
+	envSpecNoCredential bool
 )
+
+// parseCredentialRequests reads --credential ENV_VAR=kind:scope into the rows the
+// platform stores. The scope keeps its own colons (scm:owner/repo:write), so
+// only the first one after the kind divides them.
+func parseCredentialRequests(items []string) ([]map[string]string, error) {
+	out := make([]map[string]string, 0, len(items))
+	for _, raw := range items {
+		envVar, request, ok := strings.Cut(raw, "=")
+		kind, scope, cut := strings.Cut(request, ":")
+		envVar, kind, scope = strings.TrimSpace(envVar), strings.TrimSpace(kind), strings.TrimSpace(scope)
+		if !ok || !cut || envVar == "" || kind == "" || scope == "" {
+			return nil, fmt.Errorf("--credential must be ENV_VAR=kind:scope, got %q", raw)
+		}
+		out = append(out, map[string]string{"kind": kind, "scope": scope, "env_var": envVar})
+	}
+	return out, nil
+}
+
+// applyCredentialRequests sends credentialRequests only when asked: an upsert
+// that says nothing leaves the spec's requests as they were, and a control
+// plane that predates the field is never sent it.
+func applyCredentialRequests(cmd *cobra.Command, input map[string]interface{}) error {
+	declared := cmd.Flags().Changed("credential")
+	if declared && envSpecNoCredential {
+		return fmt.Errorf("--credential and --no-credentials cannot be used together")
+	}
+	if envSpecNoCredential {
+		input["credentialRequests"] = []map[string]string{}
+		return nil
+	}
+	if !declared {
+		return nil
+	}
+	requests, err := parseCredentialRequests(envSpecCredential)
+	if err != nil {
+		return err
+	}
+	input["credentialRequests"] = requests
+	return nil
+}
 
 var agentEnvSpecCmd = &cobra.Command{
 	Use:     "env-spec",
@@ -146,6 +188,9 @@ func runEnvSpecUpsert(cmd *cobra.Command, args []string) error {
 	}
 	applyNonRoot(cmd, common)
 	applyBoxWorkspace(cmd, common)
+	if err := applyCredentialRequests(cmd, common); err != nil {
+		return err
+	}
 
 	org, err := resolveOrg(cmd, ctx, client, cfg)
 	if err != nil {
@@ -291,6 +336,8 @@ func init() {
 	f.BoolVar(&envSpecNonRoot, "non-root", false, "Run pods as the non-root agent user with all capabilities dropped (excludes --allow-install)")
 	f.StringArrayVar(&envSpecEnv, "env", nil, "Non-secret env var KEY=VALUE (repeatable)")
 	f.StringArrayVar(&envSpecSecret, "secret", nil, "Secret ref ENV_VAR=secret-store-name (repeatable)")
+	f.StringArrayVar(&envSpecCredential, "credential", nil, "Credential the broker issues to each run, ENV_VAR=kind:scope, e.g. GITHUB_TOKEN=scm_installation_token:scm:acme/api:read (repeatable; replaces the spec's list; needs secret.approve)")
+	f.BoolVar(&envSpecNoCredential, "no-credentials", false, "Clear the spec's credential requests (needs secret.approve)")
 	_ = agentEnvSpecUpsertCmd.MarkFlagRequired("agent-type")
 
 	agentEnvSpecCmd.AddCommand(agentEnvSpecUpsertCmd, agentEnvSpecLsCmd, agentEnvSpecRmCmd)
