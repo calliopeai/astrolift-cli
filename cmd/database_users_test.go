@@ -168,3 +168,30 @@ func TestDatabaseUsersRotatePrintsTheNewPasswordOnce(t *testing.T) {
 		t.Errorf("output = %q", out.String())
 	}
 }
+
+func TestDatabaseOwnerLoginSendsTheChoiceAndRefusesAnythingElse(t *testing.T) {
+	var input map[string]interface{}
+	srv := gqlServerFunc(t, func(req gqlRequest) map[string]interface{} {
+		input = req.Variables["input"].(map[string]interface{})
+		return map[string]interface{}{"result": map[string]interface{}{"ok": true, "errors": []interface{}{}, "data": input["allowed"]}}
+	})
+	defer srv.Close()
+	client := api.NewClient(srv.URL, "tok", false)
+
+	cmd, out := databaseUsersTestCmd()
+	if err := runDatabaseOwnerLogin(cmd, context.Background(), client, []string{"maybe", testServiceID}); err == nil || input != nil {
+		t.Fatalf("expected a refusal before any call; err = %v", err)
+	}
+	if err := runDatabaseOwnerLogin(cmd, context.Background(), client, []string{"allow", testServiceID}); err != nil {
+		t.Fatalf("allow: %v", err)
+	}
+	if input["allowed"] != true || input["managedServiceId"] != testServiceID || !strings.Contains(out.String(), "may be handed") {
+		t.Errorf("input = %v, output = %q", input, out.String())
+	}
+	if err := runDatabaseOwnerLogin(cmd, context.Background(), client, []string{"stop", testServiceID}); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if input["allowed"] != false || !strings.Contains(out.String(), "are not handed") {
+		t.Errorf("input = %v, output = %q", input, out.String())
+	}
+}

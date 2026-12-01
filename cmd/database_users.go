@@ -250,7 +250,58 @@ func runDatabaseUsersDrop(cmd *cobra.Command, ctx context.Context, client *api.C
 	return nil
 }
 
+var databaseOwnerLoginCmd = &cobra.Command{
+	Use:   "owner-login <allow|stop> <service-GUID>",
+	Short: "Allow or stop handing a database's owner login to agent runs",
+	Long: `With "allow", an agent run that asks for it can be handed the database
+owner's own login, but only while the database has no managed users. That login
+can do anything to the database, does not expire and cannot be taken back from
+a run. "stop" turns it off again. Both need the secret.approve permission.`,
+	Args: cobra.ExactArgs(2),
+	RunE: databaseUsersRunE(runDatabaseOwnerLogin),
+}
+
+func runDatabaseOwnerLogin(cmd *cobra.Command, ctx context.Context, client *api.Client, args []string) error {
+	if args[0] != "allow" && args[0] != "stop" {
+		return fmt.Errorf("say allow or stop, not %q", args[0])
+	}
+	var allowed bool
+	query := `mutation DatabaseOwnerLogin($input: SetManagedDatabaseOwnerAccessInput!) {
+  result: setManagedDatabaseOwnerAccess(input: $input) { ok errors { code message field } data }
+}`
+	var resp struct {
+		Result struct {
+			Ok     bool            `json:"ok"`
+			Errors []mutationError `json:"errors"`
+			Data   *bool           `json:"data"`
+		} `json:"result"`
+	}
+	input := map[string]interface{}{"managedServiceId": args[1], "allowed": args[0] == "allow"}
+	if err := client.GraphQL(ctx, query, map[string]interface{}{"input": input}, &resp); err != nil {
+		if errors.Is(err, api.ErrSchemaMismatch) {
+			return errors.New("this server does not offer the owner login for agents; it needs an Astrolift control plane with astrolift-app#2949")
+		}
+		return fmt.Errorf("changing the owner login: %w", err)
+	}
+	if !resp.Result.Ok {
+		return fmt.Errorf("changing the owner login: %s", firstDeployError(resp.Result.Errors))
+	}
+	if resp.Result.Data != nil {
+		allowed = *resp.Result.Data
+	}
+	if boolFlag(cmd, "json") {
+		return renderJSON(cmd, map[string]interface{}{"managedServiceId": args[1], "ownerLoginAllowed": allowed})
+	}
+	if allowed {
+		fmt.Fprintln(cmd.OutOrStdout(), "Agent runs may be handed this database's owner login while it has no managed users.")
+	} else {
+		fmt.Fprintln(cmd.OutOrStdout(), "Agent runs are not handed this database's owner login.")
+	}
+	return nil
+}
+
 func init() {
+	databaseCmd.AddCommand(databaseOwnerLoginCmd)
 	databaseUsersCreateCmd.Flags().String("access", "read", "What the user can do: read or write")
 	databaseUsersDropCmd.Flags().BoolP("yes", "y", false, "Drop without asking")
 	databaseUsersCmd.AddCommand(databaseUsersListCmd, databaseUsersCreateCmd, databaseUsersSetAccessCmd, databaseUsersRotateCmd, databaseUsersDropCmd)
