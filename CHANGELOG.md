@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Add `astro database users list|create|set-access|drop` (platform #2945), alias `astro db`: manage the users of a managed PostgreSQL service, named by its GUID. Astrolift creates each user as the database's owner; a user has no password and is logged in as only with a login the cloud signs. `create` gives read access, or read and write with `--access write`, which needs `secret.approve`. `drop` needs `--yes` and hands what the user owned to the owner. A platform without the feature is named in one line.
+- Add `astro database users list|create|set-access|rotate-password|drop` (platform #2945), alias `astro db`: manage the users of a managed PostgreSQL service, named by its GUID. Astrolift creates each user with SQL as the database's owner, generates its password and prints it once, on `create` and on `rotate-password`; it keeps no copy. `create` gives read access, or read and write with `--access write`, which needs `secret.approve`. `drop` needs `--yes` and hands what the user owned to the owner. A platform without the feature is named in one line.
 
 ## 0.17.0 — 2026-12-01
 

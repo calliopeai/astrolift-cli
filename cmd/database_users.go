@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"text/tabwriter"
@@ -11,17 +12,23 @@ import (
 )
 
 // Database users on a managed database (astrolift-app#2838). The platform
-// creates them as the database's owner. A user has no password: it is logged in
-// as only with a login the cloud signs.
+// creates them with SQL as the database's owner. A user's password is generated
+// by the platform, printed once, and kept nowhere.
 
 type databaseUser struct {
-	Name     string `json:"name"`
-	Role     string `json:"role"`
-	Access   string `json:"access"`
-	IAMLogin bool   `json:"iamLogin"`
+	Name   string `json:"name"`
+	Role   string `json:"role"`
+	Access string `json:"access"`
 }
 
-const databaseUserFields = `name role access iamLogin`
+// databaseUserPassword is a user with the password just set for it. The
+// platform keeps no copy, so this is the only time it can be read.
+type databaseUserPassword struct {
+	User     databaseUser `json:"user"`
+	Password string       `json:"password"`
+}
+
+const databaseUserFields = `name role access`
 
 const databaseUsersQuery = `query DatabaseUsers($id: GUID!) {
   managedDatabaseUsers(managedServiceId: $id) { available reason users { ` + databaseUserFields + ` } }
@@ -39,8 +46,9 @@ var databaseUsersCmd = &cobra.Command{
 	Use:   "users",
 	Short: "Create and manage a managed database's users",
 	Long: `Lists, creates, changes and drops the users of a managed PostgreSQL
-service. Astrolift does it as the database's owner. A user it creates has no
-password: it is logged in as only with a login the cloud signs.
+service. Astrolift does it with SQL as the database's owner. It generates each
+user's password and prints it once, on create and on rotate-password, and keeps
+no copy.
 
 Name the service by its GUID, from "astro app services list" or
 "astro project resources list".`,
@@ -99,29 +107,39 @@ func runDatabaseUsersList(cmd *cobra.Command, ctx context.Context, client *api.C
 	return w.Flush()
 }
 
-// mutateDatabaseUser sends one of the three mutations and returns the user it
-// answers with, which is nil for a drop.
-func mutateDatabaseUser(ctx context.Context, client *api.Client, field, inputType, selection string, input map[string]interface{}) (*databaseUser, error) {
+// mutateDatabaseUser sends one mutation and decodes its data into out.
+func mutateDatabaseUser(ctx context.Context, client *api.Client, field, inputType, selection string, input map[string]interface{}, out interface{}) error {
 	query := fmt.Sprintf(`mutation DatabaseUser($input: %s!) {
-  result: %s(input: $input) { ok errors { code message field } %s }
+  result: %s(input: $input) { ok errors { code message field } data { %s } }
 }`, inputType, field, selection)
 	var resp struct {
 		Result struct {
 			Ok     bool            `json:"ok"`
 			Errors []mutationError `json:"errors"`
-			Data   *databaseUser   `json:"data"`
+			Data   json.RawMessage `json:"data"`
 		} `json:"result"`
 	}
 	if err := client.GraphQL(ctx, query, map[string]interface{}{"input": input}, &resp); err != nil {
 		if errors.Is(err, api.ErrSchemaMismatch) {
-			return nil, errors.New(databaseUsersNeedServer)
+			return errors.New(databaseUsersNeedServer)
 		}
-		return nil, err
+		return err
 	}
 	if !resp.Result.Ok {
-		return nil, errors.New(firstDeployError(resp.Result.Errors))
+		return errors.New(firstDeployError(resp.Result.Errors))
 	}
-	return resp.Result.Data, nil
+	return json.Unmarshal(resp.Result.Data, out)
+}
+
+const databaseUserPasswordFields = `user { ` + databaseUserFields + ` } password`
+
+// printDatabaseUserPassword shows the password once, with how to connect.
+func printDatabaseUserPassword(cmd *cobra.Command, lead string, got databaseUserPassword) {
+	out := cmd.OutOrStdout()
+	fmt.Fprintln(out, lead)
+	fmt.Fprintf(out, "  Role:     %s\n", got.User.Role)
+	fmt.Fprintf(out, "  Password: %s\n", got.Password)
+	fmt.Fprintln(out, "Astrolift keeps no copy of the password. Store it now; rotate-password issues a new one.")
 }
 
 func validDatabaseAccess(access string) error {
@@ -133,9 +151,12 @@ func validDatabaseAccess(access string) error {
 
 var databaseUsersCreateCmd = &cobra.Command{
 	Use:   "create <service-GUID> <name>",
-	Short: "Create a user on a database",
+	Short: "Create a user on a database and print its password once",
 	Long: `Creates a user that can read the database, or read and write it with
---access write. Giving write access needs the secret.approve permission.`,
+--access write. Giving write access needs the secret.approve permission.
+
+The password is printed once and kept nowhere. With --json it is in the output's
+"password" field.`,
 	Args: cobra.ExactArgs(2),
 	RunE: databaseUsersRunE(runDatabaseUsersCreate),
 }
@@ -145,16 +166,15 @@ func runDatabaseUsersCreate(cmd *cobra.Command, ctx context.Context, client *api
 	if err := validDatabaseAccess(access); err != nil {
 		return err
 	}
-	user, err := mutateDatabaseUser(ctx, client, "createManagedDatabaseUser", "CreateManagedDatabaseUserInput",
-		"data { "+databaseUserFields+" }",
-		map[string]interface{}{"managedServiceId": args[0], "name": args[1], "access": access})
-	if err != nil {
+	var got databaseUserPassword
+	if err := mutateDatabaseUser(ctx, client, "createManagedDatabaseUser", "CreateManagedDatabaseUserInput", databaseUserPasswordFields,
+		map[string]interface{}{"managedServiceId": args[0], "name": args[1], "access": access}, &got); err != nil {
 		return fmt.Errorf("creating database user %s: %w", args[1], err)
 	}
 	if boolFlag(cmd, "json") {
-		return renderJSON(cmd, user)
+		return renderJSON(cmd, got)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Created %s (role %s) with %s access.\n", user.Name, user.Role, user.Access)
+	printDatabaseUserPassword(cmd, fmt.Sprintf("Created %s with %s access.", got.User.Name, got.User.Access), got)
 	return nil
 }
 
@@ -169,16 +189,38 @@ func runDatabaseUsersSetAccess(cmd *cobra.Command, ctx context.Context, client *
 	if err := validDatabaseAccess(args[2]); err != nil {
 		return err
 	}
-	user, err := mutateDatabaseUser(ctx, client, "setManagedDatabaseUserAccess", "SetManagedDatabaseUserAccessInput",
-		"data { "+databaseUserFields+" }",
-		map[string]interface{}{"managedServiceId": args[0], "name": args[1], "access": args[2]})
-	if err != nil {
+	var user databaseUser
+	if err := mutateDatabaseUser(ctx, client, "setManagedDatabaseUserAccess", "SetManagedDatabaseUserAccessInput", databaseUserFields,
+		map[string]interface{}{"managedServiceId": args[0], "name": args[1], "access": args[2]}, &user); err != nil {
 		return fmt.Errorf("changing database user %s: %w", args[1], err)
 	}
 	if boolFlag(cmd, "json") {
 		return renderJSON(cmd, user)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "%s now has %s access.\n", user.Name, user.Access)
+	return nil
+}
+
+var databaseUsersRotateCmd = &cobra.Command{
+	Use:   "rotate-password <service-GUID> <name>",
+	Short: "Set a new password for a database user and print it once",
+	Long: `Sets a new password. The old one stops working at once, so anything
+logged in with it has to be given the new one. Reissuing the password of a user
+with write access needs the secret.approve permission.`,
+	Args: cobra.ExactArgs(2),
+	RunE: databaseUsersRunE(runDatabaseUsersRotate),
+}
+
+func runDatabaseUsersRotate(cmd *cobra.Command, ctx context.Context, client *api.Client, args []string) error {
+	var got databaseUserPassword
+	if err := mutateDatabaseUser(ctx, client, "rotateManagedDatabaseUserPassword", "ManagedDatabaseUserInput", databaseUserPasswordFields,
+		map[string]interface{}{"managedServiceId": args[0], "name": args[1]}, &got); err != nil {
+		return fmt.Errorf("rotating the password of %s: %w", args[1], err)
+	}
+	if boolFlag(cmd, "json") {
+		return renderJSON(cmd, got)
+	}
+	printDatabaseUserPassword(cmd, fmt.Sprintf("New password for %s.", got.User.Name), got)
 	return nil
 }
 
@@ -196,21 +238,22 @@ func runDatabaseUsersDrop(cmd *cobra.Command, ctx context.Context, client *api.C
 	if yes, _ := cmd.Flags().GetBool("yes"); !yes {
 		return fmt.Errorf("dropping %s ends every login as it; pass --yes to go ahead", args[1])
 	}
-	if _, err := mutateDatabaseUser(ctx, client, "dropManagedDatabaseUser", "DropManagedDatabaseUserInput", "",
-		map[string]interface{}{"managedServiceId": args[0], "name": args[1]}); err != nil {
+	var user databaseUser
+	if err := mutateDatabaseUser(ctx, client, "dropManagedDatabaseUser", "ManagedDatabaseUserInput", databaseUserFields,
+		map[string]interface{}{"managedServiceId": args[0], "name": args[1]}, &user); err != nil {
 		return fmt.Errorf("dropping database user %s: %w", args[1], err)
 	}
 	if boolFlag(cmd, "json") {
-		return renderJSON(cmd, map[string]interface{}{"dropped": args[1]})
+		return renderJSON(cmd, user)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Dropped %s.\n", args[1])
+	fmt.Fprintf(cmd.OutOrStdout(), "Dropped %s.\n", user.Name)
 	return nil
 }
 
 func init() {
 	databaseUsersCreateCmd.Flags().String("access", "read", "What the user can do: read or write")
 	databaseUsersDropCmd.Flags().BoolP("yes", "y", false, "Drop without asking")
-	databaseUsersCmd.AddCommand(databaseUsersListCmd, databaseUsersCreateCmd, databaseUsersSetAccessCmd, databaseUsersDropCmd)
+	databaseUsersCmd.AddCommand(databaseUsersListCmd, databaseUsersCreateCmd, databaseUsersSetAccessCmd, databaseUsersRotateCmd, databaseUsersDropCmd)
 	databaseCmd.AddCommand(databaseUsersCmd)
 	rootCmd.AddCommand(databaseCmd)
 }

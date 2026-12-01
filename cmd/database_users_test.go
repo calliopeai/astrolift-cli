@@ -20,7 +20,11 @@ func databaseUsersTestCmd() (*cobra.Command, *strings.Builder) {
 }
 
 func databaseUserRow(access string) map[string]interface{} {
-	return map[string]interface{}{"name": "reports", "role": "al_reports", "access": access, "iamLogin": true}
+	return map[string]interface{}{"name": "reports", "role": "al_reports", "access": access}
+}
+
+func databaseUserPasswordRow(access string) map[string]interface{} {
+	return map[string]interface{}{"user": databaseUserRow(access), "password": "s3cr3t-once"}
 }
 
 func TestDatabaseUsersListPrintsEachUser(t *testing.T) {
@@ -48,7 +52,7 @@ func TestDatabaseUsersCreateSendsNameAndAccess(t *testing.T) {
 			t.Errorf("query = %s", req.Query)
 		}
 		input = req.Variables["input"].(map[string]interface{})
-		return map[string]interface{}{"result": map[string]interface{}{"ok": true, "errors": []interface{}{}, "data": databaseUserRow("write")}}
+		return map[string]interface{}{"result": map[string]interface{}{"ok": true, "errors": []interface{}{}, "data": databaseUserPasswordRow("write")}}
 	})
 	defer srv.Close()
 
@@ -60,7 +64,7 @@ func TestDatabaseUsersCreateSendsNameAndAccess(t *testing.T) {
 	if input["managedServiceId"] != testServiceID || input["name"] != "reports" || input["access"] != "write" {
 		t.Errorf("input = %v", input)
 	}
-	if !strings.Contains(out.String(), "Created reports (role al_reports) with write access.") {
+	if !strings.Contains(out.String(), "Created reports with write access.") || !strings.Contains(out.String(), "Password: s3cr3t-once") {
 		t.Errorf("output = %q", out.String())
 	}
 }
@@ -114,7 +118,7 @@ func TestDatabaseUsersDropNeedsYes(t *testing.T) {
 	calls := 0
 	srv := gqlServerFunc(t, func(req gqlRequest) map[string]interface{} {
 		calls++
-		return map[string]interface{}{"result": map[string]interface{}{"ok": true, "errors": []interface{}{}}}
+		return map[string]interface{}{"result": map[string]interface{}{"ok": true, "errors": []interface{}{}, "data": databaseUserRow("read")}}
 	})
 	defer srv.Close()
 	client := api.NewClient(srv.URL, "tok", false)
@@ -142,5 +146,25 @@ func TestDatabaseUsersListSaysWhyAServiceCannotHaveUsers(t *testing.T) {
 	err := runDatabaseUsersList(cmd, context.Background(), api.NewClient(srv.URL, "tok", false), []string{testServiceID})
 	if err == nil || !strings.Contains(err.Error(), "turn on http_endpoint") {
 		t.Fatalf("expected the reason, got %v", err)
+	}
+}
+
+func TestDatabaseUsersRotatePrintsTheNewPasswordOnce(t *testing.T) {
+	var query string
+	srv := gqlServerFunc(t, func(req gqlRequest) map[string]interface{} {
+		query = req.Query
+		return map[string]interface{}{"result": map[string]interface{}{"ok": true, "errors": []interface{}{}, "data": databaseUserPasswordRow("read")}}
+	})
+	defer srv.Close()
+
+	cmd, out := databaseUsersTestCmd()
+	if err := runDatabaseUsersRotate(cmd, context.Background(), api.NewClient(srv.URL, "tok", false), []string{testServiceID, "reports"}); err != nil {
+		t.Fatalf("rotate-password: %v", err)
+	}
+	if !strings.Contains(query, "rotateManagedDatabaseUserPassword(") {
+		t.Errorf("query = %s", query)
+	}
+	if strings.Count(out.String(), "s3cr3t-once") != 1 || !strings.Contains(out.String(), "keeps no copy") {
+		t.Errorf("output = %q", out.String())
 	}
 }
