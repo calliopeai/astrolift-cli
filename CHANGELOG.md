@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.17.0 — 2026-12-01
+
+- Add `--credential ENV_VAR=kind:scope` (repeatable) and `--no-credentials` to `astro agent env-spec upsert` (platform #2941): declare the short-lived credentials the platform's broker issues to each run of an environment. The flags given replace the spec's list, omitting both leaves it as it was, and setting or changing it needs `secret.approve`. Needs a platform at or after #2941; an older one is never sent the field unless a flag is given.
+
 - Add `astro nvke agent install-plan node-platforms prepare|review|retry-preparation`, with exact source reviews, explicit runtime/node scope, canonical byte budgets and private metadata recovery journals. Observations keep continuation unauthorized (#214).
 
 - Add organization-owned NVKE management commands: the 88-action controller/tenant/operator/datastore vocabulary, site and credential configuration, native schema discovery, paginated operation metadata, private recovery files, readiness-aware waiting, cancellation and explicit reconciliation. Preserve all native JSON fields and opaque versions. Sensitive results require an explicit private output file or stdout opt-in. Bootstrap/access/telemetry and live controller qualification remain in progress (#211).
