@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `astro database users list|create|set-access|rotate-password|show-password|drop` (platform #2945, `show-password` #2949), alias `astro db`: manage the users of a managed PostgreSQL service, named by its GUID. Astrolift creates each user with SQL as the database's owner, generates its password, prints it on `create` and on `rotate-password`, and keeps it in the platform's secret store; `show-password` reads it back, which is audited. `create` gives read access, or read and write with `--access write`, which needs `secret.approve`. `drop` needs `--yes` and hands what the user owned to the owner. A platform without the feature is named in one line.
+- Add `astro database owner-login allow|stop <service-GUID>` (platform #2949): allow or stop handing a database's owner login to agent runs. It applies only while the database has no managed users, and needs `secret.approve`. The owner login does not expire and cannot be taken back from a run.
+
 ## 0.17.0 — 2026-12-01
 
 - Add `--credential ENV_VAR=kind:scope` (repeatable) and `--no-credentials` to `astro agent env-spec upsert` (platform #2941): declare the short-lived credentials the platform's broker issues to each run of an environment. The flags given replace the spec's list, omitting both leaves it as it was, and setting or changing it needs `secret.approve`. Needs a platform at or after #2941; an older one is never sent the field unless a flag is given.
