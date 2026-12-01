@@ -13,7 +13,7 @@ import (
 
 // Database users on a managed database (astrolift-app#2838). The platform
 // creates them with SQL as the database's owner. A user's password is generated
-// by the platform, printed once, and kept nowhere.
+// by the platform and kept in its secret store; reading it back is audited.
 
 type databaseUser struct {
 	Name   string `json:"name"`
@@ -21,8 +21,7 @@ type databaseUser struct {
 	Access string `json:"access"`
 }
 
-// databaseUserPassword is a user with the password just set for it. The
-// platform keeps no copy, so this is the only time it can be read.
+// databaseUserPassword is a user with its password.
 type databaseUserPassword struct {
 	User     databaseUser `json:"user"`
 	Password string       `json:"password"`
@@ -47,8 +46,8 @@ var databaseUsersCmd = &cobra.Command{
 	Short: "Create and manage a managed database's users",
 	Long: `Lists, creates, changes and drops the users of a managed PostgreSQL
 service. Astrolift does it with SQL as the database's owner. It generates each
-user's password and prints it once, on create and on rotate-password, and keeps
-no copy.
+user's password, prints it on create and on rotate-password, and keeps it in the
+platform's secret store, where show-password reads it back.
 
 Name the service by its GUID, from "astro app services list" or
 "astro project resources list".`,
@@ -133,13 +132,13 @@ func mutateDatabaseUser(ctx context.Context, client *api.Client, field, inputTyp
 
 const databaseUserPasswordFields = `user { ` + databaseUserFields + ` } password`
 
-// printDatabaseUserPassword shows the password once, with how to connect.
+// printDatabaseUserPassword shows the password with the role it belongs to.
 func printDatabaseUserPassword(cmd *cobra.Command, lead string, got databaseUserPassword) {
 	out := cmd.OutOrStdout()
 	fmt.Fprintln(out, lead)
 	fmt.Fprintf(out, "  Role:     %s\n", got.User.Role)
 	fmt.Fprintf(out, "  Password: %s\n", got.Password)
-	fmt.Fprintln(out, "Astrolift keeps no copy of the password. Store it now; rotate-password issues a new one.")
+	fmt.Fprintln(out, "Astrolift keeps the password in its secret store; show-password reads it back.")
 }
 
 func validDatabaseAccess(access string) error {
@@ -151,12 +150,12 @@ func validDatabaseAccess(access string) error {
 
 var databaseUsersCreateCmd = &cobra.Command{
 	Use:   "create <service-GUID> <name>",
-	Short: "Create a user on a database and print its password once",
+	Short: "Create a user on a database and print its password",
 	Long: `Creates a user that can read the database, or read and write it with
 --access write. Giving write access needs the secret.approve permission.
 
-The password is printed once and kept nowhere. With --json it is in the output's
-"password" field.`,
+The password is printed, and kept in the platform's secret store. With --json it
+is in the output's "password" field.`,
 	Args: cobra.ExactArgs(2),
 	RunE: databaseUsersRunE(runDatabaseUsersCreate),
 }
@@ -203,7 +202,7 @@ func runDatabaseUsersSetAccess(cmd *cobra.Command, ctx context.Context, client *
 
 var databaseUsersRotateCmd = &cobra.Command{
 	Use:   "rotate-password <service-GUID> <name>",
-	Short: "Set a new password for a database user and print it once",
+	Short: "Set a new password for a database user and print it",
 	Long: `Sets a new password. The old one stops working at once, so anything
 logged in with it has to be given the new one. Reissuing the password of a user
 with write access needs the secret.approve permission.`,
@@ -221,6 +220,31 @@ func runDatabaseUsersRotate(cmd *cobra.Command, ctx context.Context, client *api
 		return renderJSON(cmd, got)
 	}
 	printDatabaseUserPassword(cmd, fmt.Sprintf("New password for %s.", got.User.Name), got)
+	return nil
+}
+
+var databaseUsersShowPasswordCmd = &cobra.Command{
+	Use:   "show-password <service-GUID> <name>",
+	Short: "Print a database user's stored password",
+	Long: `Reads the user's password back from the platform's secret store. The read
+is recorded in the audit log. The password of a user with write access needs the
+secret.approve permission.`,
+	Args: cobra.ExactArgs(2),
+	RunE: databaseUsersRunE(runDatabaseUsersShowPassword),
+}
+
+func runDatabaseUsersShowPassword(cmd *cobra.Command, ctx context.Context, client *api.Client, args []string) error {
+	var got databaseUserPassword
+	if err := mutateDatabaseUser(ctx, client, "revealManagedDatabaseUserPassword", "ManagedDatabaseUserInput", databaseUserPasswordFields,
+		map[string]interface{}{"managedServiceId": args[0], "name": args[1]}, &got); err != nil {
+		return fmt.Errorf("reading the password of %s: %w", args[1], err)
+	}
+	if boolFlag(cmd, "json") {
+		return renderJSON(cmd, got)
+	}
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "  Role:     %s\n", got.User.Role)
+	fmt.Fprintf(out, "  Password: %s\n", got.Password)
 	return nil
 }
 
@@ -304,7 +328,7 @@ func init() {
 	databaseCmd.AddCommand(databaseOwnerLoginCmd)
 	databaseUsersCreateCmd.Flags().String("access", "read", "What the user can do: read or write")
 	databaseUsersDropCmd.Flags().BoolP("yes", "y", false, "Drop without asking")
-	databaseUsersCmd.AddCommand(databaseUsersListCmd, databaseUsersCreateCmd, databaseUsersSetAccessCmd, databaseUsersRotateCmd, databaseUsersDropCmd)
+	databaseUsersCmd.AddCommand(databaseUsersListCmd, databaseUsersCreateCmd, databaseUsersSetAccessCmd, databaseUsersRotateCmd, databaseUsersShowPasswordCmd, databaseUsersDropCmd)
 	databaseCmd.AddCommand(databaseUsersCmd)
 	rootCmd.AddCommand(databaseCmd)
 }

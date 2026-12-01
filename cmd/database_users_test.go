@@ -164,7 +164,7 @@ func TestDatabaseUsersRotatePrintsTheNewPasswordOnce(t *testing.T) {
 	if !strings.Contains(query, "rotateManagedDatabaseUserPassword(") {
 		t.Errorf("query = %s", query)
 	}
-	if strings.Count(out.String(), "s3cr3t-once") != 1 || !strings.Contains(out.String(), "keeps no copy") {
+	if strings.Count(out.String(), "s3cr3t-once") != 1 || !strings.Contains(out.String(), "show-password reads it back") {
 		t.Errorf("output = %q", out.String())
 	}
 }
@@ -193,5 +193,22 @@ func TestDatabaseOwnerLoginSendsTheChoiceAndRefusesAnythingElse(t *testing.T) {
 	}
 	if input["allowed"] != false || !strings.Contains(out.String(), "are not handed") {
 		t.Errorf("input = %v, output = %q", input, out.String())
+	}
+}
+
+func TestDatabaseUsersShowPasswordReadsTheStoredOne(t *testing.T) {
+	var query string
+	srv := gqlServerFunc(t, func(req gqlRequest) map[string]interface{} {
+		query = req.Query
+		return map[string]interface{}{"result": map[string]interface{}{"ok": true, "errors": []interface{}{}, "data": databaseUserPasswordRow("read")}}
+	})
+	defer srv.Close()
+
+	cmd, out := databaseUsersTestCmd()
+	if err := runDatabaseUsersShowPassword(cmd, context.Background(), api.NewClient(srv.URL, "tok", false), []string{testServiceID, "reports"}); err != nil {
+		t.Fatalf("show-password: %v", err)
+	}
+	if !strings.Contains(query, "revealManagedDatabaseUserPassword(") || !strings.Contains(out.String(), "Password: s3cr3t-once") {
+		t.Errorf("query = %s, output = %q", query, out.String())
 	}
 }
