@@ -28,7 +28,7 @@ func TestDatabaseUsersListPrintsEachUser(t *testing.T) {
 		if req.Variables["id"] != testServiceID {
 			t.Errorf("id = %v", req.Variables["id"])
 		}
-		return map[string]interface{}{"managedDatabaseUsers": []interface{}{databaseUserRow("read")}}
+		return map[string]interface{}{"managedDatabaseUsers": map[string]interface{}{"available": true, "reason": "", "users": []interface{}{databaseUserRow("read")}}}
 	})
 	defer srv.Close()
 
@@ -129,5 +129,18 @@ func TestDatabaseUsersDropNeedsYes(t *testing.T) {
 	}
 	if calls != 1 || !strings.Contains(out.String(), "Dropped reports.") {
 		t.Errorf("calls = %d, output = %q", calls, out.String())
+	}
+}
+
+func TestDatabaseUsersListSaysWhyAServiceCannotHaveUsers(t *testing.T) {
+	srv := gqlServerFunc(t, func(req gqlRequest) map[string]interface{} {
+		return map[string]interface{}{"managedDatabaseUsers": map[string]interface{}{"available": false, "reason": "turn on http_endpoint in its settings", "users": []interface{}{}}}
+	})
+	defer srv.Close()
+
+	cmd, _ := databaseUsersTestCmd()
+	err := runDatabaseUsersList(cmd, context.Background(), api.NewClient(srv.URL, "tok", false), []string{testServiceID})
+	if err == nil || !strings.Contains(err.Error(), "turn on http_endpoint") {
+		t.Fatalf("expected the reason, got %v", err)
 	}
 }

@@ -24,7 +24,7 @@ type databaseUser struct {
 const databaseUserFields = `name role access iamLogin`
 
 const databaseUsersQuery = `query DatabaseUsers($id: GUID!) {
-  managedDatabaseUsers(managedServiceId: $id) { ` + databaseUserFields + ` }
+  managedDatabaseUsers(managedServiceId: $id) { available reason users { ` + databaseUserFields + ` } }
 }`
 
 const databaseUsersNeedServer = "this server does not offer database users; it needs an Astrolift control plane with astrolift-app#2945"
@@ -65,7 +65,11 @@ var databaseUsersListCmd = &cobra.Command{
 
 func runDatabaseUsersList(cmd *cobra.Command, ctx context.Context, client *api.Client, args []string) error {
 	var resp struct {
-		Users []databaseUser `json:"managedDatabaseUsers"`
+		Result struct {
+			Available bool           `json:"available"`
+			Reason    string         `json:"reason"`
+			Users     []databaseUser `json:"users"`
+		} `json:"managedDatabaseUsers"`
 	}
 	if err := client.GraphQL(ctx, databaseUsersQuery, map[string]interface{}{"id": args[0]}, &resp); err != nil {
 		if errors.Is(err, api.ErrSchemaMismatch) {
@@ -73,19 +77,23 @@ func runDatabaseUsersList(cmd *cobra.Command, ctx context.Context, client *api.C
 		}
 		return fmt.Errorf("listing database users: %w", err)
 	}
-	if boolFlag(cmd, "json") {
-		if resp.Users == nil {
-			resp.Users = []databaseUser{}
-		}
-		return renderJSON(cmd, resp.Users)
+	if !resp.Result.Available {
+		return fmt.Errorf("database users are not available for this service: %s", resp.Result.Reason)
 	}
-	if len(resp.Users) == 0 {
+	users := resp.Result.Users
+	if boolFlag(cmd, "json") {
+		if users == nil {
+			users = []databaseUser{}
+		}
+		return renderJSON(cmd, users)
+	}
+	if len(users) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "No users. Create one with: astro database users create <service-GUID> <name>")
 		return nil
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tROLE\tACCESS")
-	for _, user := range resp.Users {
+	for _, user := range users {
 		fmt.Fprintf(w, "%s\t%s\t%s\n", user.Name, user.Role, user.Access)
 	}
 	return w.Flush()
