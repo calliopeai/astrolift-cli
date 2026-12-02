@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.18.1 — 2026-12-02
+
 - Add `--with-secrets` to `astro agent env-spec rm` (platform #2953): also delete the stored secret values that only this environment's own references name, so a per-run environment does not leave its secrets in the store. A value another environment references, a managed-service one and a `#field` view are left. Needs `secret.write`; if a value cannot be deleted the environment is kept. Without the flag the command is unchanged, and a platform without the feature is named in one line.
 
 ## 0.18.0 — 2026-12-02
