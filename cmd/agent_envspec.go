@@ -8,10 +8,13 @@
 package cmd
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/calliopeai/astrolift-cli/internal/api"
 	"github.com/spf13/cobra"
 )
 
@@ -25,6 +28,12 @@ const updateSpecMutation = `mutation($slug: String!, $input: UpdateAgentEnvironm
 
 const deleteSpecMutation = `mutation($slug: String!) {
   deleteAgentEnvironmentSpec(slug: $slug) { ok errors { message } }
+}`
+
+// Sent only with --with-secrets, so a platform without the argument still
+// answers a plain delete.
+const deleteSpecWithSecretsMutation = `mutation($slug: String!) {
+  deleteAgentEnvironmentSpec(slug: $slug, deleteSecretValues: true) { ok errors { message } }
 }`
 
 type specMutationResult struct {
@@ -137,8 +146,17 @@ var agentEnvSpecLsCmd = &cobra.Command{
 var agentEnvSpecRmCmd = &cobra.Command{
 	Use:   "rm <slug>",
 	Short: "Delete an agent environment spec",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runEnvSpecRm,
+	Long: `Deletes the environment. Its secret references go with it, but the values
+they point at stay in the secret store unless --with-secrets is given.
+
+--with-secrets also deletes the stored values that only this environment's own
+references name, which is what a per-run environment should do so its secrets
+do not pile up in the store. A value another environment also references, one
+that comes from a managed service, and a #field view onto a multi-field secret
+are left. It needs the secret.write permission, and if a value cannot be
+deleted the environment is kept so the command can be run again.`,
+	Args: cobra.ExactArgs(1),
+	RunE: runEnvSpecRm,
 }
 
 func runEnvSpecUpsert(cmd *cobra.Command, args []string) error {
@@ -306,21 +324,38 @@ func runEnvSpecRm(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	return deleteEnvSpec(cmd, ctx, client, args[0], boolFlag(cmd, "with-secrets"))
+}
+
+// deleteEnvSpec deletes an environment and, with withSecrets, the stored secret
+// values that only its own references name (platform #2953).
+func deleteEnvSpec(cmd *cobra.Command, ctx context.Context, client *api.Client, slug string, withSecrets bool) error {
+	query := deleteSpecMutation
+	if withSecrets {
+		query = deleteSpecWithSecretsMutation
+	}
 	var resp struct {
 		Result specMutationResult `json:"deleteAgentEnvironmentSpec"`
 	}
-	if err := client.GraphQL(ctx, deleteSpecMutation,
-		map[string]interface{}{"slug": args[0]}, &resp); err != nil {
+	if err := client.GraphQL(ctx, query, map[string]interface{}{"slug": slug}, &resp); err != nil {
+		if withSecrets && errors.Is(err, api.ErrSchemaMismatch) {
+			return errors.New("this server cannot delete an environment's secret values with it; it needs an Astrolift control plane with astrolift-app#2953. Nothing was deleted")
+		}
 		return err
 	}
 	if err := specMutErr(resp.Result, "delete"); err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "Deleted env-spec %s\n", args[0])
+	if withSecrets {
+		fmt.Fprintf(cmd.OutOrStdout(), "Deleted env-spec %s and the secret values only it referenced\n", slug)
+		return nil
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "Deleted env-spec %s\n", slug)
 	return nil
 }
 
 func init() {
+	agentEnvSpecRmCmd.Flags().Bool("with-secrets", false, "Also delete the stored secret values only this environment references")
 	f := agentEnvSpecUpsertCmd.Flags()
 	f.StringVar(&envSpecName, "name", "", "Display name (defaults to slug)")
 	f.StringVar(&envSpecAgentType, "agent-type", "", "Agent runtime: claude|codex (required)")

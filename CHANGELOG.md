@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `--with-secrets` to `astro agent env-spec rm` (platform #2953): also delete the stored secret values that only this environment's own references name, so a per-run environment does not leave its secrets in the store. A value another environment references, a managed-service one and a `#field` view are left. Needs `secret.write`; if a value cannot be deleted the environment is kept. Without the flag the command is unchanged, and a platform without the feature is named in one line.
+
 ## 0.18.0 — 2026-12-02
 
 - Add `astro database users list|create|set-access|rotate-password|show-password|drop` (platform #2945, `show-password` #2949), alias `astro db`: manage the users of a managed PostgreSQL service, named by its GUID. Astrolift creates each user with SQL as the database's owner, generates its password, prints it on `create` and on `rotate-password`, and keeps it in the platform's secret store; `show-password` reads it back, which is audited. `create` gives read access, or read and write with `--access write`, which needs `secret.approve`. `drop` needs `--yes` and hands what the user owned to the owner. A platform without the feature is named in one line.
