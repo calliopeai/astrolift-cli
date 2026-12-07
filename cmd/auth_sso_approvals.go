@@ -34,13 +34,13 @@ func listSSOApprovals(cmd *cobra.Command, client *api.Client) ([]ssoApproval, er
 }
 
 func readSSOCredential(cmd *cobra.Command, path string) (string, error) {
-	var source io.Reader = cmd.InOrStdin()
+	source := cmd.InOrStdin()
 	if path != "-" {
 		file, err := os.Open(path)
 		if err != nil {
 			return "", fmt.Errorf("read connection credential: %w", err)
 		}
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 		source = file
 	}
 	data, err := io.ReadAll(io.LimitReader(source, 32_769))

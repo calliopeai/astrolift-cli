@@ -1,7 +1,7 @@
 # astrolift-cli
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/go-%3E%3D1.23-00ADD8.svg)](https://go.dev/)
+[![Go](https://img.shields.io/badge/go-%3E%3D1.25-00ADD8.svg)](https://go.dev/)
 
 `astro` is the command-line client for the
 [Astrolift](https://astrolift.ai) PaaS. App developers use it to register
@@ -18,9 +18,9 @@ register clusters and configure providers against an Astrolift control plane.
 ## Install
 
 Source and [release archives](https://github.com/calliopeai/astrolift-cli/releases)
-are public. Manual `curl` downloads need no GitHub account. Homebrew and Scoop
-publication remain unconfigured; the legacy installer still requires GitHub
-credentials unless a mirror is supplied. The container images are public.
+are public. Manual `curl` downloads and `scripts/install.sh` need no GitHub
+account; a mirror, an authenticated `gh` or a token is optional. Homebrew and
+Scoop publication remain unconfigured. The container images are public.
 
 ### Docker (no credentials required)
 
@@ -47,7 +47,7 @@ The image is `gcr.io/distroless/static-debian12:nonroot`. To copy the binary
 out into another image, pin the version:
 
 ```dockerfile
-FROM calliopeai/astrolift-cli:0.12.0 AS astro-cli
+FROM calliopeai/astrolift-cli:0.16.0 AS astro-cli
 COPY --from=astro-cli /usr/local/bin/astro /usr/local/bin/astro
 ```
 
@@ -61,7 +61,11 @@ cd astrolift-cli
 
 The installer detects your OS and architecture, downloads the matching
 archive, **verifies it against `astro-checksums.txt`**, and installs `astro`
-into `/usr/local/bin` or `~/.local/bin`. GitHub credentials are optional.
+into `/usr/local/bin` or `~/.local/bin`. It ends with `Installed man page to
+<dir>`; `astro version` then prints `astro X.Y.Z (commit <sha>, built
+<timestamp>)`. `GitHub returned 404: release or asset not found` means
+`ASTRO_INSTALL_TAG` names a tag that does not exist (tags carry a `v` prefix).
+GitHub credentials are optional.
 The download paths, in order, are:
 
 1. `ASTRO_INSTALL_BASE_URL` — a mirror you control, or an offline fixture
@@ -75,7 +79,8 @@ An optional token raises the GitHub API rate limit. The installer requires
 and missing-release errors identify the HTTP status without printing tokens.
 
 Set `ASTRO_INSTALL_TAG=vX.Y.Z` to pin a release, `ASTRO_INSTALL_DIR` to choose
-the destination.
+the destination and `ASTRO_MAN_DIR` for the man page. `ASTRO_GITHUB_API_URL`
+points the installer at a GitHub Enterprise or mirror API.
 
 ### Manual release download
 
@@ -109,7 +114,7 @@ Once a day `astro` will note on stderr if a newer release exists; set
 ```bash
 git clone https://github.com/calliopeai/astrolift-cli.git
 cd astrolift-cli
-make build              # produces ./astro
+make build              # produces ./astro; needs Go 1.25 or newer
 ./astro version
 ```
 
@@ -123,11 +128,31 @@ make build              # produces ./astro
 # 1. Tell the CLI where your platform lives
 astro server add prod https://api.astrolift.example.com
 astro auth login
+astro version-check
+```
 
+`prod` is any slug you choose; the URL is the API URL your operator gave you
+(`astro server list` shows it afterwards). Expect `Added server prod -> <url>`
+and `Set as current server.`, then `Logged in to <url>.` once the browser flow
+finishes, then `CLI X.Y.Z is compatible with <url>.`. ``no current server. run
+`astro server add <slug> <api-url>` and `astro auth login` `` means step 1
+was skipped; ``loading credentials (run `astro auth login`)`` means sign in;
+`version-check` exiting 1 names the server capability this CLI needs, so
+`astro update` or ask the operator to upgrade the server. Without a browser,
+`astro auth login --no-wait --json` prints the URL for a person to open and
+`astro auth wait --session-id <id>` finishes the login.
+
+```bash
 # 2. Scaffold an app manifest in your project
 cd my-service/
 astro app init                  # writes astrolift.toml
+```
 
+Expect `Created astrolift.toml`; `astrolift.toml already exists` means the
+directory is already initialized. Edit the manifest before registering; the
+keys are in the [`astrolift.toml` reference](https://astrolift.dev/reference/astrolift-toml/).
+
+```bash
 # 3. Register and deploy
 astro app register --project-id <project-uuid> --source-repo myorg/my-service
 astro app deploy --image-tag sha-deadbeef --wait   # --env defaults to production
@@ -136,7 +161,17 @@ astro app deploy --image-tag sha-deadbeef --wait   # --env defaults to productio
 astro app deploy --wait
 astro app deploy --ref release/v2 --wait         # branch, tag, or commit
 # Apps with build_mode = "none" use images declared in their saved manifest.
+```
 
+`<project-uuid>` is the project GUID from `astro project list --json`;
+`myorg/my-service` is the repository the platform's source connection can
+read; `sha-deadbeef` is an image tag your CI already pushed. Expect
+`Registered app:   <name> (<slug>)` with its ID, project and namespace, then
+`Deployment started: <id>`, status transitions, and `Final status: running`.
+`Final status: failed` prints a `Reason:` line; read it, then `astro app logs`.
+``unauthorized: run `astro auth login` `` means the sign-in expired.
+
+```bash
 # 4. Watch it run
 astro app list                  # apps in the org
 astro app show                  # status, source, workloads, environments
@@ -147,6 +182,11 @@ astro exec --app web -- ps aux  # one-off command in a running pod
 astro app tasks run --workload migrate --wait  # run a kind="task" workload as a Job
 # astro app rollback            # roll back the running deployment
 ```
+
+`app logs [workload]` and `app exec [workload]` take a workload as their
+positional; the app comes from the global `--app <slug>` or the local
+`astrolift.toml`. The full walk-through is the
+[app setup guide](https://astrolift.dev/guides/app-setup/).
 
 ### Registering before a source connection is configured
 
@@ -205,6 +245,18 @@ to prepare the spec's configured repositories, dependencies and MCP before its
 box session starts. Use `--box-workspace=false` to turn setup off. Omitting the
 flag preserves the existing setting and compatibility with older servers. Box
 readiness waits for setup; a slow workspace can exceed the attach timeout.
+
+### Declaring the credentials a spec's runs are issued
+
+Use `astro agent env-spec upsert <slug> --agent-type claude --credential
+GITHUB_TOKEN=scm_installation_token:scm:acme/api:read` to have the platform's
+credential broker issue each run a short-lived credential under that variable.
+The form is `ENV_VAR=kind:scope`; repeat the flag for more than one. The flags
+given replace the spec's whole list, `--no-credentials` clears it, and omitting
+both leaves it as it was. Setting or changing the list needs `secret.approve`
+in the organization (sign in with `--scope admin`). The server refuses a kind
+it cannot issue, and an install with approval gates holds a write-level
+request until someone other than the requester approves it.
 
 ### Deploying a platform-built app
 
@@ -548,6 +600,7 @@ continues on the server; this change introduces no generic command preflight.
 | `astro apply` | Declarative agent environment specs: `apply -f <file.toml>` reads `[[env_spec]]` tables and makes the platform match. A missing spec is created, a spec that differs is updated field by field with the diff printed, and an unchanged spec is left alone, so a second apply is a no-op. Only keys present in the file are managed. `--dry-run` prints the plan and changes nothing. |
 | `astro box` | Agent-boxes: warm containers an interactive agent session attaches to (`ensure`, `ls`, `rm`, `attach`). Unlike `agent dispatch`, which starts a batch run that ends, a box holds a tmux session open and waits, so the agent survives a dropped connection, an IDE restart, or a closed laptop, and more than one person can watch it. `ensure` is idempotent by design — it is what a button calls, so pressing it twice attaches to the box you already have rather than starting a rival one on a second node; a box that was idle-reaped restarts under the same slug, so a stored address keeps working. Name what to run with `--agent` (a registered agent whose run mode is `persistent`) or `--env-spec` (which is where the image and the secret packet come from). `--idle-timeout` takes `90m`, a number of seconds, or `never`, and is measured from the last pane activity rather than the last attach, so an agent working while you are away keeps its box. `ls` shows warm boxes only (`--all` includes the settled ones, which is how you find out why a box went away). `attach` ensures, waits, and joins the session; detaching leaves the agent running. Note: `attach` does not work yet — the exec relay admits registered apps only and a box is not one, so it fails as a permission error; tracked in calliopeai/astrolift#129. `ensure`, `ls` and `rm` are unaffected. |
 | `astro workflow` | Author, validate, import, and export workflow TOML; browse/clone definitions; configure, run, watch, control, and delete organization workflows. `validate --server` is authoritative for the selected install. `run-manifest <file.toml>` collapses `import` → `create --bind` → activation → `run` into one call, resolving each `agent_dispatch` stage's declared agent against the org's registered workloads (`--dry-run` shows the resolved bindings; `--no-run` leaves the imported definition disabled for review). `import --replace` upserts the org's own definition sharing the manifest's slug instead of always creating a new one: in place when the stage kinds are unchanged, so configured Workflows, bindings and schedules keep working untouched, otherwise as a new version with every configured Workflow repointed to it, or a clear refusal (nothing changed) when a repoint would break one's bindings. Launching enables only the newly imported definition through the platform update API and requires workflow update permission. Use `definition <slug>` to review an import and `definition-enable <slug>` to enable it explicitly; `workflow run` never enables existing definitions implicitly. `run-cancel <slug>` stops an in-flight run — cooperatively by default so a run that owns external resources tears them down, or `--terminate --reason <text>` to hard-kill a wedged one; `--run <guid>` picks a run other than the newest, `--yes` is the confirmation (no prompt), and a run that is already terminal is refused before anything is sent. `run-show <slug>` prints a run stage by stage: order, kind, role, status, attempt, timings, and for a `human_gate` its gate state (pending / approved / rejected / closed) plus the approvers the stage declares, so "waiting on approval, and on whom" is read from the platform. `gates` pages through eligible pending gates and exposes their exact identities. `gate --run <guid> --stage <guid> --temporal-run <id> --decision approve|reject --yes` relays an explicit user decision. `gate-status --run <guid> --stage <guid>` recovers it read-only after a lost response; requested and recorded outcomes remain distinct. Slug/newest-gate selection and generic-signal fallback are no longer supported. Repository registration separately reconciles `workflows/**/*.toml`. |
+| `astro database` | Managed database users (`users list`, `users create`, `users set-access`, `users rotate-password`, `users show-password`, `users drop`), alias `db`. Astrolift creates each user as the database's owner on a managed PostgreSQL service, named by its GUID from `astro app services list` or `astro project resources list`. Astrolift generates each user's password, prints it on `create` and `rotate-password`, and keeps it in the platform's secret store; `show-password` reads it back, which is audited (platform #2949). `create <service-GUID> <name>` gives read access, or read and write with `--access write`, which needs `secret.approve`; `set-access` changes it; `rotate-password` sets and prints a new password, ending the old one; `drop --yes` removes the user and hands what it owned to the owner, so no data goes with it. `--json` prints each result. Needs a platform at or after #2945 and a database the control plane can reach. `owner-login allow|stop <service-GUID>` allows or stops handing the database owner's login to agent runs while the database has no managed users (platform #2949, needs `secret.approve`); that login does not expire and cannot be taken back from a run. |
 | `astro ci` | CI-mode commands (`deploy`, `status`, `render`) — no interactive prompts; reads token + slug from env. `setup <app-slug>` wires an app's source repo (webhook, CI secrets, and the CI workflow the platform renders); `--skip-webhook`/`--skip-secrets`/`--skip-workflow` run a subset. `render` prints the manifests the platform would apply (`astroliftRenderedManifest`) for pre-merge review. |
 | `astro org` / `astro team` / `astro project` | Org-scoped resource management. `project resources` discovers the selected cluster's full provider catalogue and manages project-owned shared services and their app/agent attachments. `astro project rename <project> --slug <new-slug>` changes a project's slug through `updateProject`, `--name` its display name, or both at once; the platform checks that the slug is free in the project's team. `astro project delete <project> --yes` deletes a project through `softDeleteProject`. The platform refuses while the project still has apps, managed resources or shared secret bundles; the command prints that refusal as given and exits 1, and without `--yes` it sends nothing. Empty a project with `astro app move`, `astro app deregister` and `astro project resources remove` first (platform #2479). Both take the project's slug or id; a slug that two teams use needs the id. |
 | `astro role` | Roles and who holds them. `list` (`--system`/`--custom`), `show`, `create <slug> --scope-level ... --permission ...` (or `--from <role>` to duplicate), `update` (custom roles only). `bindings` (`--role`, `--holder <username|group:<id>|me>`), `grant <role> --user <username> \| --group <external id>` at the organization or one `--team`, `--project` or `--app`, with optional `--expires`, and `revoke <binding-id> --yes`. The server enforces who may grant what. |
@@ -1016,7 +1069,8 @@ normal signed/DCO review flow.
 
 ## Configuration + credentials
 
-The CLI stores its state under `~/.config/astrolift/`:
+The CLI stores its state under `~/.config/astrolift/` (`$XDG_CONFIG_HOME/astrolift/`
+when that variable is set):
 
 ```
 ~/.config/astrolift/
@@ -1047,6 +1101,10 @@ Environment variables take precedence over the config file (CI mode):
 | `ASTROLIFT_COMMIT_SHA` | optional, falls back to `git rev-parse HEAD` |
 | `ASTROLIFT_IDEMPOTENCY_KEY` | optional, suppresses duplicate deploys |
 | `ASTROLIFT_DEPLOY_TIMEOUT` | optional, Go duration; default 30m |
+| `ASTROLIFT_NO_UPDATE_CHECK` | `1` silences the once-a-day newer-release hint |
+| `ASTRO_GITHUB_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN` | optional, `astro update` and `scripts/install.sh`; raises the GitHub API rate limit |
+| `ASTRO_GITHUB_API_URL` | optional, `astro update` and `scripts/install.sh`; GitHub API mirror |
+| `XDG_CONFIG_HOME` | optional, config directory root |
 
 ---
 
