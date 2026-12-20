@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add `astro credentials list|rotate|status|stop|resume` (platform #3042): see the credentials Astrolift keeps, and rotate all of them or any selection. `rotate` only shows what it would do until `--yes`, and `--plan` holds it to what was shown.
 - Manage SSO providers, connector approvals, authentication policies, authenticators, step-up PINs, and browser sessions with astro auth.
 
 ## 0.18.1 — 2026-12-02
