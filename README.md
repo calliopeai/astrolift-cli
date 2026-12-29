@@ -2292,3 +2292,16 @@ host-native v2 report has a false zero marker from exception-variable shadowing;
 corrective assessment. It is an unsuccessful integrated run, despite its host
 SDK matching the native summary. The corrected fixture/tool-binding run remains
 separately pending.
+
+### Service accounts
+
+Use an elevated platform operator session in the target organization to create or revoke a managed identity. Listing requires member management access. Creation returns no password or token. The default profile grants no role. The optional `factory-launcher` profile binds launcher permissions at organization scope without inheritance. Credential approval is separate.
+
+```sh
+astro --org acme service-account create svc-build
+astro --org acme service-account list --json
+astro --org acme service-account show svc-build
+astro --org acme service-account revoke svc-build --yes
+```
+
+Revocation disables the account and invalidates its tokens and leases. Its name stays reserved.
