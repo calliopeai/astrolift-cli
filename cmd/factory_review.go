@@ -11,7 +11,7 @@ import (
 
 var factorySpecSlug = regexp.MustCompile("^[a-zA-Z0-9_-]+$")
 
-func factoryReviewURL(base, orgID, name, spec, workload string) (string, error) {
+func factoryReviewURL(base, orgID, name, spec, workload, workflow string) (string, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" ||
 		u.Fragment != "" || u.ForceQuery || (u.Path != "" && u.Path != "/") {
@@ -31,15 +31,22 @@ func factoryReviewURL(base, orgID, name, spec, workload string) (string, error) 
 		return "", fmt.Errorf("expected an environment spec slug")
 	}
 	u.Path = "/app/cli/auth/factory/"
-	u.RawQuery = url.Values{"org_guid": {orgID}, "principal": {name}, "spec": {spec}, "workload": {workload}}.Encode()
+	query := url.Values{"org_guid": {orgID}, "principal": {name}, "spec": {spec}, "workload": {workload}}
+	if workflow != "" {
+		if !guidPattern.MatchString(workflow) {
+			return "", fmt.Errorf("workflow must be a UUID")
+		}
+		query.Set("workflow", workflow)
+	}
+	u.RawQuery = query.Encode()
 	return u.String(), nil
 }
 
 func factoryReviewCommand() *cobra.Command {
-	var spec, workload string
+	var spec, workload, workflow string
 	var launch bool
 	c := &cobra.Command{
-		Use:   "review-factory NAME --spec SLUG --workload UUID",
+		Use:   "review-factory NAME --spec SLUG --workload UUID [--workflow UUID]",
 		Short: "Prepare a browser review link for Factory service access",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -54,7 +61,7 @@ func factoryReviewCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			link, err := factoryReviewURL(server.APIURL, org.ID, args[0], spec, workload)
+			link, err := factoryReviewURL(server.APIURL, org.ID, args[0], spec, workload, workflow)
 			if err != nil {
 				return err
 			}
@@ -70,6 +77,7 @@ func factoryReviewCommand() *cobra.Command {
 	}
 	c.Flags().StringVar(&spec, "spec", "", "Pinned environment spec slug")
 	c.Flags().StringVar(&workload, "workload", "", "Launcher workload UUID")
+	c.Flags().StringVar(&workflow, "workflow", "", "Configured workflow UUID for optional stage dispatch review")
 	c.Flags().BoolVar(&launch, "open", false, "Open the link in a browser (ignored with --json)")
 	return c
 }
