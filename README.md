@@ -2314,4 +2314,6 @@ Run the following with your organization, service account, pinned environment an
 astro --org acme service-account review-factory svc-build --spec pilot --workload 22222222-2222-2222-2222-222222222222
 ```
 
+Add `--workflow UUID` to request review of a configured workflow. Verify the listed stages before opting in to dispatch. If the server omits the workflow details, stop and check the server version.
+
 The command resolves the organization and prints a review link. Use `--open` to open the browser or `--json` to print the URL and review status. The link carries only form values. Check the account, organization, workload, image digest and requested permissions in the browser before approving. Older servers show a blank form. Closing the page before approval leaves access unchanged. Always check existing leases before requesting a renewal.
