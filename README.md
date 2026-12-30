@@ -2305,3 +2305,13 @@ astro --org acme service-account revoke svc-build --yes
 ```
 
 Revocation disables the account and invalidates its tokens and leases. Its name stays reserved.
+
+### Review Factory service access
+
+Run the following with your organization, service account, pinned environment and launcher workload ID.
+
+```sh
+astro --org acme service-account review-factory svc-build --spec pilot --workload 22222222-2222-2222-2222-222222222222
+```
+
+The command resolves the organization and prints a review link. Use `--open` to open the browser or `--json` to print the URL and review status. The link carries only form values. Check the account, organization, workload, image digest and requested permissions in the browser before approving. Older servers show a blank form. Closing the page before approval leaves access unchanged. Always check existing leases before requesting a renewal.

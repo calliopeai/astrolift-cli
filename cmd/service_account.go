@@ -53,6 +53,7 @@ func init() {
 		}
 		group.AddCommand(sub)
 	}
+	group.AddCommand(factoryReviewCommand())
 	rootCmd.AddCommand(group)
 }
 
